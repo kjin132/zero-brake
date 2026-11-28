@@ -85,7 +85,7 @@ void RaceRules_Update(Game& g, float dt)
 		for (int p = 0; p < (int)t.boostPads.size(); ++p)
 		{
 			glm::vec3 d = c.pos - t.boostPads[p]; d.y = 0;
-			if (glm::length(d) < 2.5f) { padIndex = p; break; }
+			if (glm::dot(d, d) < BOOST_PAD_RADIUS * BOOST_PAD_RADIUS) { padIndex = p; break; }
 		}
 		if (padIndex >= 0 && padIndex != c.boostPadIndex && c.speed > 0.0f) CarAbility_OnBoostPad(c);
 		c.boostPadIndex = padIndex;

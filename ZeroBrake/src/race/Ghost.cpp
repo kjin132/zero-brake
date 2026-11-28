@@ -27,7 +27,8 @@ std::filesystem::path SavePath(int key)
 	if (std::filesystem::exists(path / "ZeroBrake.sln", ec)) {}
 	else if (std::filesystem::exists(path / "src", ec)) path = path.parent_path();
 	else if (path.parent_path().filename() == "build") path = path.parent_path().parent_path();
-	return path / "save" / ("ghost_" + std::to_string(key) + ".txt");
+	// 새 코스에서는 예전 레이아웃의 랩 시간과 경로를 섞지 않는다.
+	return path / "save" / ("ghost_layout2_" + std::to_string(key) + ".txt");
 }
 bool Finite(const Sample& s)
 {

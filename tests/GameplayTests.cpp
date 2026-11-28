@@ -121,6 +121,34 @@ static void AbilityTests()
         Check(fast.speed <= CarSpec_Get(fast.type).maxSpeed * 1.25f + 0.001f, "held throttle respects boosted speed limit");
     }
 }
+static void PlayerHandlingTests()
+{
+    Car coast;
+    coast.isPlayer = true;
+    coast.speed = CarSpec_Get(coast.type).maxSpeed;
+    Car brake = coast;
+    CarInput braking;
+    braking.brake = 1.0f;
+    CarPhysics_Update(coast, {}, 0.2f);
+    CarPhysics_Update(brake, braking, 0.2f);
+    Check(coast.speed < CarSpec_Get(coast.type).maxSpeed && coast.speed > brake.speed,
+        "lifting accelerator slows less than applying brake");
+
+    Car player;
+    player.isPlayer = true;
+    player.speed = 24;
+    CarInput steer;
+    steer.throttle = 1;
+    steer.steer = 1;
+    constexpr float dt = 1.0f / 120;
+    CarPhysics_Update(player, steer, dt);
+    const float fullStep = glm::radians(CarSpec_Get(player.type).steerRate) * dt;
+    Check(player.yaw < 0 && player.yaw > -fullStep * 0.4f, "brief key press ramps steering without full snap");
+    for (int i = 0; i < 60; ++i) CarPhysics_Update(player, steer, dt);
+    float before = player.yaw;
+    CarPhysics_Update(player, steer, dt);
+    Check(std::fabs((before - player.yaw) - fullStep) < 0.0001f, "held key reaches intended turning rate");
+}
 static void CollisionTests()
 {
     Game g = Gates(); g.track.obstacles.push_back({{0,0,0},{1.4f,1,1.4f}});
@@ -133,49 +161,61 @@ static void CollisionTests()
         contained = contained && c.pos.z <= -2.69f;
     }
     Check(contained, "maximum boost speed cannot tunnel through obstacle");
-    g = Gates(); c = g.cars[0];
-    g.cars[0].pos = {9.9f,0,30}; g.cars[0].yaw = 0.8f;
+    g = Gates();
+    Car& edgeCar = g.cars[0];
+    edgeCar.pos = {10.1f, 0, 30};
+    Collision_Update(g);
+    Check(std::fabs(edgeCar.pos.x - 10.1f) < 0.001f, "car can drive partly on the visible curb");
+    g.cars[0].pos = {11.1f,0,30}; g.cars[0].yaw = 0.8f;
     Collision_Update(g);
     float support = std::fabs(std::cos(0.8f)) + 2 * std::fabs(std::sin(0.8f));
-    Check(g.cars[0].pos.x + support <= 10.01f, "rotated car footprint stays within road");
+    Check(std::fabs(g.cars[0].pos.x + support - Track_BarrierHalfWidth(g.track)) < 0.01f, "rotated car footprint stops at the barrier face");
     g = Gates(); g.carCount = 2; g.cars[1] = g.cars[0];
     Collision_Update(g);
     Check(glm::length(g.cars[1].pos - g.cars[0].pos) > 1.9f, "coincident cars separate deterministically");
+}
+static void CircuitTest(int map, int participants)
+{
+    Game g; g.settings.mapId = map; g.carCount = participants;
+    Track_Build(g.track, map); g.settings.timeLimit = 300;
+    for (int i = 0; i < g.carCount; ++i)
+    {
+        Car& c = g.cars[i]; c.active = true; c.type = (CarType)((i + (participants == 4 ? 2 : 0)) % (int)CarType::Count);
+        CarPhysics_Reset(c, g.track, i); AIDriver_Init(g, c, i + (participants == 3 ? 1 : 0));
+    }
+    for (const glm::vec3& pad : g.track.boostPads)
+        for (const Obstacle& obstacle : g.track.obstacles)
+            Check(glm::length(pad - obstacle.pos) > 30.0f, "boost lane is clear of nearby obstacles");
+    RaceRules_Start(g); Camera_Reset(g);
+    float dt = 1.0f/120;
+    int steps = 0;
+    while (steps++ < 300 * 120)
+    {
+        for (int i = 0; i < g.carCount; ++i)
+        {
+            CarInput in = g.cars[i].finished ? CarInput{} : AIDriver_Think(g, g.cars[i], dt);
+            if (g.cars[i].finished) in.brake = 1;
+            CarAbility_Update(g.cars[i], in, dt); CarPhysics_Update(g.cars[i], in, dt);
+        }
+        Collision_Update(g); RaceRules_Update(g, dt); Camera_Update(g, dt);
+        bool done = true; for (int i = 0; i < g.carCount; ++i) done = done && g.cars[i].finished;
+        if (done) break;
+    }
+    for (int i = 0; i < g.carCount; ++i)
+    {
+        std::cout << "map=" << map << " participants=" << participants << " car=" << i << " lap=" << g.cars[i].lap << " next=" << g.cars[i].nextCheckpoint
+            << " time=" << g.cars[i].finishTime << " pos=" << g.cars[i].pos.x << ',' << g.cars[i].pos.z << '\n';
+        Check(g.cars[i].finished, "AI finishes three laps within time limit");
+    }
+    CameraView camera = Camera_Main(g, 16.0f/9);
+    Check(std::isfinite(camera.view[0][0]) && std::isfinite(camera.proj[0][0]), "camera stays finite through full race");
 }
 static void CircuitTests()
 {
     for (int map = 0; map < 2; ++map)
     {
-        Game g; g.settings.mapId = map; g.carCount = 3;
-        Track_Build(g.track, map); g.settings.timeLimit = 300;
-        for (int i = 0; i < 3; ++i)
-        {
-            Car& c = g.cars[i]; c.active = true; c.type = (CarType)i;
-            CarPhysics_Reset(c, g.track, i); AIDriver_Init(g, c, i+1);
-        }
-        RaceRules_Start(g); Camera_Reset(g);
-        float dt = 1.0f/120;
-        int steps = 0;
-        while (steps++ < 300 * 120)
-        {
-            for (int i = 0; i < 3; ++i)
-            {
-                CarInput in = g.cars[i].finished ? CarInput{} : AIDriver_Think(g, g.cars[i], dt);
-                if (g.cars[i].finished) in.brake = 1;
-                CarAbility_Update(g.cars[i], in, dt); CarPhysics_Update(g.cars[i], in, dt);
-            }
-            Collision_Update(g); RaceRules_Update(g, dt); Camera_Update(g, dt);
-            bool done = true; for (int i = 0; i < 3; ++i) done = done && g.cars[i].finished;
-            if (done) break;
-        }
-        for (int i = 0; i < 3; ++i)
-        {
-            std::cout << "map=" << map << " car=" << i << " lap=" << g.cars[i].lap << " next=" << g.cars[i].nextCheckpoint
-                << " time=" << g.cars[i].finishTime << " pos=" << g.cars[i].pos.x << ',' << g.cars[i].pos.z << '\n';
-            Check(g.cars[i].finished, "AI finishes three laps within time limit");
-        }
-        CameraView camera = Camera_Main(g, 16.0f/9);
-        Check(std::isfinite(camera.view[0][0]) && std::isfinite(camera.proj[0][0]), "camera stays finite through full race");
+        CircuitTest(map, 3);
+        CircuitTest(map, MAX_CARS);
     }
 }
 static void Snapshot(Game& g, const std::string& name)
@@ -189,6 +229,30 @@ static void Snapshot(Game& g, const std::string& name)
     for (int y = gHeight - 1; y >= 0; --y)
         out.write((const char*)pixels.data() + y * gWidth * 3, gWidth * 3);
     Check(glGetError() == GL_NO_ERROR, name.c_str());
+}
+static void PreviewBoostApproach(Game& g, size_t padIndex, const std::string& snapshot)
+{
+    Game view = g;
+    const int pad = Track_NearestIndex(view.track, view.track.boostPads[padIndex]);
+    const int n = (int)view.track.center.size();
+    int at = pad;
+    float distance = 0;
+    while (distance < 16.0f)
+    {
+        int previous = (at + n - 1) % n;
+        distance += glm::length(view.track.center[at] - view.track.center[previous]);
+        at = previous;
+    }
+    Car& car = view.cars[0];
+    car.pos = view.track.center[at];
+    glm::vec3 ahead = view.track.center[(at + 1) % n] - car.pos;
+    car.yaw = std::atan2(ahead.x, ahead.z);
+    car.speed = 26;
+    view.viewMode = ViewMode::Chase;
+    view.race.time = 5;
+    Camera_Reset(view);
+    Snapshot(view, snapshot);
+    Camera_Reset(g);
 }
 static void RenderTests()
 {
@@ -205,8 +269,10 @@ static void RenderTests()
     g.state = GameState::Select; Snapshot(g, "select");
     Game_StartRace(g); Snapshot(g, "countdown");
     g.state = GameState::Race; Snapshot(g, "race-high-speed");
+    PreviewBoostApproach(g, 1, "high-speed-boost");
     g.viewMode = ViewMode::FirstPerson; Snapshot(g, "first-person");
     g.settings.mapId = 1; Game_StartRace(g); g.state = GameState::Race; Snapshot(g, "race-technical");
+    PreviewBoostApproach(g, 0, "night-boost-straight");
     g.state = GameState::Result;
     for (int i = 0; i < g.carCount; ++i) { g.cars[i].rank = i+1; g.cars[i].finished = true; g.cars[i].finishTime = 90.0f+i*2; }
     g.race.time = 90; g.race.bestLap = 29;
@@ -232,8 +298,8 @@ int main(int argc, char**)
         glfwMakeContextCurrent(gWindow); glewExperimental = GL_TRUE;
         if (glewInit() != GLEW_OK) throw std::runtime_error("GLEW init");
         Mesh_InitPrimitives();
-        AbilityTests(); CollisionTests(); RulesTests(); CircuitTests(); RenderTests();
-        { std::ofstream corrupt("save/ghost_4.txt"); corrupt << "ZB_GHOST_1 4 5 999999999"; }
+        AbilityTests(); PlayerHandlingTests(); CollisionTests(); RulesTests(); CircuitTests(); RenderTests();
+        { std::ofstream corrupt("save/ghost_layout2_4.txt"); corrupt << "ZB_GHOST_1 4 5 999999999"; }
         Text_Shutdown(); glfwDestroyWindow(gWindow); glfwTerminate();
         std::cout << checks << " checks passed\n"; return 0;
     }

@@ -13,19 +13,37 @@
 // 맵 0: 고속 서킷 — 긴 직선 + 완만한 곡선, 넓은 도로
 static const glm::vec2 kMap0[] = {
 	{0, 0}, {0, 80}, {10, 130}, {50, 150}, {110, 150}, {150, 130},
-	{160, 80}, {160, 0}, {150, -50}, {110, -70}, {50, -70}, {10, -50}
+	{160, 85}, {154, 48}, {164, 12}, {170, -22}, {170, -55},
+	{145, -88}, {95, -100}, {42, -80}, {10, -50}
 };
-// 맵 1: 테크니컬 서킷 — 연속 코너 + 급커브 + 짧은 직선
+// 맵 1: 연속 코너 → 부스트 직선 → 외곽 코너 → 하단 좌우 전환
 static const glm::vec2 kMap1[] = {
-	{0, 0}, {0, 50}, {15, 75}, {45, 75}, {55, 50}, {75, 35}, {100, 50},
-	{110, 85}, {140, 90}, {150, 60}, {130, 25}, {135, -10}, {110, -35},
-	{75, -25}, {55, -45}, {25, -45}, {5, -30}
+	{0, 0}, {0, 50}, {16, 76}, {45, 74}, {61, 47}, {83, 32}, {110, 32},
+	{145, 32}, {182, 32}, {209, 25}, {223, 2}, {220, -24}, {200, -43},
+	{169, -58}, {137, -54}, {110, -72}, {74, -70}, {41, -60}, {14, -42}, {4, -23}
 };
 
 static const float kRoadWidth[2] = { 16.0f, 12.0f };
 static const int kCheckpointCount = 16;
+static constexpr int SAMPLES_PER_SECTION = 20;
+static constexpr float CURB_WIDTH = 1.2f;
+static constexpr float WALL_THICKNESS = 0.4f;
+static constexpr float WALL_HEIGHT = 0.76f;
 
-static Mesh sRoad, sCurbL, sCurbR;
+// 섹션 번호와 0~1 구간 위치를 지정해 패드와 장애물의 위치를 코스마다 설계한다.
+struct Placement { int section; float fraction; float lateral; };
+static constexpr Placement kPads[2][2] = {
+	{{0, 0.34f, 0}, {8, 0.68f, 0}},
+	{{6, 0.08f, 0}, {16, 0.06f, 0}}
+};
+static constexpr Placement kBlocks[2][2] = {
+	{{3, 0.55f, 0.32f}, {11, 0.54f, -0.32f}},
+	{{0, 0.58f, 0.34f}, {11, 0.24f, -0.34f}}
+};
+
+static Mesh sRoad, sCurbL, sCurbR, sWalls, sPad;
+
+float Track_BarrierHalfWidth(const Track& t) { return t.roadWidth * 0.5f + CURB_WIDTH; }
 
 static glm::vec2 CatmullRom(glm::vec2 p0, glm::vec2 p1, glm::vec2 p2, glm::vec2 p3, float t)
 {
@@ -66,6 +84,67 @@ static Mesh BuildStrip(const Track& t, float inner, float outer, float height, f
 	return Mesh_Create(v);
 }
 
+static glm::vec3 TrackPosition(const Track& t, const Placement& placement)
+{
+	int i = placement.section * SAMPLES_PER_SECTION + (int)std::round(placement.fraction * SAMPLES_PER_SECTION);
+	glm::vec3 tangent = TangentAt(t, i);
+	glm::vec3 right(-tangent.z, 0, tangent.x);
+	return t.center[i % (int)t.center.size()] + right * (t.roadWidth * placement.lateral);
+}
+
+static Mesh BuildWalls(const Track& t)
+{
+	const float inner = Track_BarrierHalfWidth(t);
+	const glm::vec3 top(0, WALL_HEIGHT, 0);
+	std::vector<Vertex> vertices;
+	vertices.reserve(t.center.size() * 36);
+	auto quad = [&vertices](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d, glm::vec3 normal)
+	{
+		const glm::vec2 uv(0.0f);
+		vertices.insert(vertices.end(), {{a, normal, uv}, {b, normal, uv}, {c, normal, uv},
+			{a, normal, uv}, {c, normal, uv}, {d, normal, uv}});
+	};
+	const int n = (int)t.center.size();
+	for (int i = 0; i < n; ++i)
+	{
+		int j = (i + 1) % n;
+		glm::vec3 a = TangentAt(t, i), b = TangentAt(t, j);
+		glm::vec3 rightA(-a.z, 0, a.x), rightB(-b.z, 0, b.x);
+		for (float side : {-1.0f, 1.0f})
+		{
+			glm::vec3 p = t.center[i] + rightA * (side * inner), q = t.center[j] + rightB * (side * inner);
+			glm::vec3 outerP = p + rightA * (side * WALL_THICKNESS), outerQ = q + rightB * (side * WALL_THICKNESS);
+			glm::vec3 outward = glm::normalize(rightA + rightB) * side;
+			if (side > 0)
+			{
+				std::swap(p, q);
+				std::swap(outerP, outerQ);
+			}
+			quad(p, q, q + top, p + top, -outward);
+			quad(outerQ, outerP, outerP + top, outerQ + top, outward);
+			quad(p + top, q + top, outerQ + top, outerP + top, {0, 1, 0});
+		}
+	}
+	return Mesh_Create(vertices);
+}
+
+static Mesh BuildPad()
+{
+	// 보이는 원과 실제 판정에 같은 반지름을 쓴다.
+	constexpr int segments = 32;
+	const glm::vec3 up(0, 1, 0);
+	const glm::vec2 uv(0.0f);
+	std::vector<Vertex> vertices;
+	for (int i = 0; i < segments; ++i)
+	{
+		float a = 2 * PI * i / segments, b = 2 * PI * (i + 1) / segments;
+		vertices.insert(vertices.end(), {{{0, 0, 0}, up, uv},
+			{{BOOST_PAD_RADIUS * std::cos(b), 0, BOOST_PAD_RADIUS * std::sin(b)}, up, uv},
+			{{BOOST_PAD_RADIUS * std::cos(a), 0, BOOST_PAD_RADIUS * std::sin(a)}, up, uv}});
+	}
+	return Mesh_Create(vertices);
+}
+
 void Track_Build(Track& t, int mapId)
 {
 	t = Track();
@@ -76,11 +155,10 @@ void Track_Build(Track& t, int mapId)
 	int m = (mapId == 0) ? (int)(sizeof(kMap0) / sizeof(kMap0[0])) : (int)(sizeof(kMap1) / sizeof(kMap1[0]));
 
 	// 조절점 사이를 촘촘한 점으로
-	const int SUB = 20;
 	for (int i = 0; i < m; i++)
-		for (int k = 0; k < SUB; k++)
+		for (int k = 0; k < SAMPLES_PER_SECTION; k++)
 		{
-			glm::vec2 p = CatmullRom(cp[(i - 1 + m) % m], cp[i], cp[(i + 1) % m], cp[(i + 2) % m], (float)k / SUB);
+			glm::vec2 p = CatmullRom(cp[(i - 1 + m) % m], cp[i], cp[(i + 1) % m], cp[(i + 2) % m], (float)k / SAMPLES_PER_SECTION);
 			t.center.push_back(glm::vec3(p.x, 0.0f, p.y));
 		}
 
@@ -88,27 +166,24 @@ void Track_Build(Track& t, int mapId)
 	for (int c = 0; c < kCheckpointCount; c++)
 	{
 		int idx = c * n / kCheckpointCount;
-		t.checkpoints.push_back({ t.center[idx], TangentAt(t, idx), t.roadWidth * 0.5f });
+		t.checkpoints.push_back({ t.center[idx], TangentAt(t, idx), Track_BarrierHalfWidth(t) });
 	}
 	t.startPos = t.checkpoints[0].pos;
 	t.startYaw = std::atan2(t.checkpoints[0].forward.x, t.checkpoints[0].forward.z);
 
-	// 부스트 패드: 직선 구간 예시 두 곳
-	t.boostPads.push_back(t.center[n / 12]);
-	t.boostPads.push_back(t.center[n / 2 + n / 12]);
+	const int layout = mapId == 0 ? 0 : 1;
+	for (const Placement& pad : kPads[layout]) t.boostPads.push_back(TrackPosition(t, pad));
+	for (const Placement& block : kBlocks[layout])
+		t.obstacles.push_back({TrackPosition(t, block), {1.4f, 1.0f, 1.4f}});
 
-	// 직선의 한쪽 차선에 작은 방호 블록을 배치한다. 중앙 주행선은 비워둔다.
-	for (int idx : { n / 10, n / 2 + n / 10 })
-	{
-		glm::vec3 tg = TangentAt(t, idx), side(-tg.z, 0, tg.x);
-		t.obstacles.push_back({ t.center[idx] + side * (t.roadWidth * 0.30f), {1.4f, 1.0f, 1.4f} });
-	}
-
-	Mesh_Destroy(sRoad); Mesh_Destroy(sCurbL); Mesh_Destroy(sCurbR);
-	float hw = t.roadWidth * 0.5f;
+	Mesh_Destroy(sRoad); Mesh_Destroy(sCurbL); Mesh_Destroy(sCurbR); Mesh_Destroy(sWalls);
+	const float hw = t.roadWidth * 0.5f;
+	const float wall = Track_BarrierHalfWidth(t);
 	sRoad = BuildStrip(t, -hw, hw, 0.02f, t.roadWidth);
-	sCurbL = BuildStrip(t, hw, hw + 1.2f, 0.04f, 2.4f);
-	sCurbR = BuildStrip(t, -hw - 1.2f, -hw, 0.04f, 2.4f);
+	sCurbL = BuildStrip(t, hw, wall, 0.04f, 2.4f);
+	sCurbR = BuildStrip(t, -wall, -hw, 0.04f, 2.4f);
+	sWalls = BuildWalls(t);
+	if (!sPad.vao) sPad = BuildPad();
 }
 
 void Track_Draw(const Track& t)
@@ -140,7 +215,7 @@ void Track_Draw(const Track& t)
 		Draw_Box(m, {0,0,0}, {0.16f,0.015f,1.8f}, glm::vec4(0.95f,0.87f,0.45f,1));
 	}
 	glm::mat4 gate = glm::rotate(glm::translate(glm::mat4(1), t.startPos), t.startYaw, glm::vec3(0,1,0));
-	float post = t.roadWidth * 0.5f + 1.4f;
+	float post = Track_BarrierHalfWidth(t) + 0.4f;
 	Draw_Box(gate, {-post,3.0f,0}, {0.8f,6.0f,0.8f}, glm::vec4(0.18f,0.23f,0.3f,1));
 	Draw_Box(gate, {post,3.0f,0}, {0.8f,6.0f,0.8f}, glm::vec4(0.18f,0.23f,0.3f,1));
 	Draw_Box(gate, {0,6.0f,0}, {post*2+0.8f,0.9f,0.7f}, glm::vec4(0.12f,0.16f,0.22f,1));
@@ -148,27 +223,13 @@ void Track_Draw(const Track& t)
 		Draw_Box(gate, {(float)i*1.2f,6.0f,-0.38f}, {0.6f,0.55f,0.08f},
 			i % 2 == 0 ? glm::vec4(1) : glm::vec4(0.1f,0.8f,1,1));
 
-	// 부스트 패드
+	// 야간에도 눈에 들어오는 부스트 패드와 연석에 이어진 방호벽.
+	DrawOpt pad; pad.color = glm::vec4(0.05f, 0.77f, 0.95f, 1); pad.emissive = 0.35f;
 	for (const glm::vec3& p : t.boostPads)
-	{
-		glm::mat4 m = glm::scale(glm::translate(glm::mat4(1.0f), p + glm::vec3(0, 0.06f, 0)), glm::vec3(4.0f, 1.0f, 4.0f));
-		DrawOpt o; o.color = glm::vec4(0.0f, 0.9f, 1.0f, 1.0f);
-		Draw_Mesh(gQuad, m, o);
-	}
+		Draw_Mesh(sPad, glm::translate(glm::mat4(1), p + glm::vec3(0, 0.06f, 0)), pad);
 
-	// 경계 방호벽 (낮은 상자)
-	int n = (int)t.center.size();
-	for (int i = 0; i < n; i += 4)
-	{
-		glm::vec3 tg = TangentAt(t, i), side(-tg.z, 0, tg.x);
-		float off = t.roadWidth * 0.5f + 1.8f;
-		glm::mat4 r = glm::rotate(glm::mat4(1.0f), std::atan2(tg.x, tg.z), glm::vec3(0, 1, 0));
-		for (int s = -1; s <= 1; s += 2)
-		{
-			glm::mat4 m = glm::translate(glm::mat4(1.0f), t.center[i] + side * off * (float)s) * r;
-			Draw_Box(m, { 0, 0.4f, 0 }, { 0.5f, 0.8f, 3.6f }, glm::vec4(0.85f, 0.85f, 0.88f, 1.0f));
-		}
-	}
+	DrawOpt wall; wall.color = glm::vec4(0.78f, 0.83f, 0.88f, 1.0f);
+	Draw_Mesh(sWalls, glm::mat4(1), wall);
 
 	for (const Obstacle& o : t.obstacles)
 		Draw_Box(glm::mat4(1.0f), o.pos + glm::vec3(0, o.size.y * 0.5f, 0), o.size, glm::vec4(1.0f, 0.5f, 0.1f, 1.0f));

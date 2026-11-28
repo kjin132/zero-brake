@@ -58,11 +58,11 @@ void CarPhysics_Update(Car& car, const CarInput& in, float dt)
 		else car.speed -= s.accel * 0.6f * in.brake * dt;             // 후진
 	}
 	// 자연 감속 (마찰·공기저항)
-	float drag = 2.0f + 0.02f * car.speed * car.speed;
+	const float coastDeceleration = 0.9f + 0.0035f * car.speed * car.speed;
 	if (in.throttle == 0.0f && in.brake == 0.0f)
 	{
-		if (car.speed > 0) car.speed = std::max(0.0f, car.speed - drag * dt);
-		else car.speed = std::min(0.0f, car.speed + drag * dt);
+		if (car.speed > 0) car.speed = std::max(0.0f, car.speed - coastDeceleration * dt);
+		else car.speed = std::min(0.0f, car.speed + coastDeceleration * dt);
 	}
 	// 부스트 종료 때 속도를 순간적으로 잘라내지 않고 원래 상한으로 감속한다.
 	if (previousSpeed > maxSpeed)
@@ -73,11 +73,16 @@ void CarPhysics_Update(Car& car, const CarInput& in, float dt)
 	if (car.finished) car.speed = std::max(0.0f, car.speed);
 
 	// --- 조향: 속도가 있어야 회전 (정지 상태에선 앞바퀴만 꺾임) ---
-	car.steerAngle = glm::mix(car.steerAngle, in.steer * 30.0f, glm::clamp(10.0f * dt, 0.0f, 1.0f));
+	constexpr float maxWheelAngle = 30.0f;
+	constexpr float steeringResponse = 18.0f;
+	const float steeringBlend = 1.0f - std::exp(-steeringResponse * dt);
+	car.steerAngle = glm::mix(car.steerAngle, in.steer * maxWheelAngle, steeringBlend);
+	// 키를 짧게 누르면 앞바퀴가 꺾이는 만큼만 회전한다. AI는 연속 조향 입력을 계산한다.
+	const float steering = car.isPlayer ? car.steerAngle / maxWheelAngle : in.steer;
 	float speedFactor = glm::clamp(std::fabs(car.speed) / 8.0f, 0.0f, 1.0f);
 	float dir = (car.speed >= 0.0f) ? 1.0f : -1.0f;
 	float steerRate = s.steerRate * CarAbility_SteerScale(car);
-	car.yaw -= glm::radians(in.steer * steerRate * speedFactor * dir) * dt;
+	car.yaw -= glm::radians(steering * steerRate * speedFactor * dir) * dt;
 
 	// --- 미끄러짐 (핸드브레이크 시 CarAbility 가 grip 을 낮춤) ---
 	float grip = s.grip * CarAbility_GripScale(car);

@@ -1,7 +1,7 @@
 ﻿// =====================================================================================
 //  충돌 처리 — XZ 평면 OBB(회전된 직사각형) 판정 + 반발(튕김) 응답
 //
-//  판정: 차량 = 회전된 직사각형, 장애물 = 축 정렬 상자, 트랙 벽 = 중심선에서 도로 폭/2
+//  판정: 차량 = 회전된 직사각형, 장애물 = 축 정렬 상자, 트랙 벽 = 중심선에서 방호벽 안쪽 면까지
 //  응답:
 //   1) 위치 보정: 겹친 만큼 밖으로 밀어냄 (Game.cpp 의 1/120초 분할과 함께 고속 관통 방지)
 //   2) 속도 반발: "부딪히는 방향 속도"가 있을 때만 한 번 충격량을 줌
@@ -102,7 +102,7 @@ void Walls(const Track& t, Car& c)
 	float distance = Track_DistanceFromCenter(t, c.pos, &nearest, &tangent);
 	if (distance < 0.0001f) return;
 	glm::vec3 outward = (c.pos - nearest) / distance; outward.y = 0;
-	float limit = std::max(0.1f, t.roadWidth * 0.5f - Radius(CarBox(c), outward));
+	float limit = std::max(0.1f, Track_BarrierHalfWidth(t) - Radius(CarBox(c), outward));
 	if (distance <= limit) return;
 	c.pos = nearest + outward * limit;      // 1) 위치 보정
 	HitStatic(c, -outward, WALL_RESTITUTION);   // 2) 벽에서 도로 안쪽 방향으로 반발

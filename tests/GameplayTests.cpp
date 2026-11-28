@@ -371,6 +371,7 @@ static void RenderTests()
     g.race.time = 90; g.race.bestLap = 29;
     Snapshot(g, "results");
     gWidth = 800; gHeight = 600; glfwSetWindowSize(gWindow, gWidth, gHeight); glfwPollEvents();
+    g.state = GameState::Title; Snapshot(g, "title-800x600");
     g.state = GameState::Select; Snapshot(g, "select-800x600");
 }
 int main(int argc, char**)

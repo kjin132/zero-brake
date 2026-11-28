@@ -4,6 +4,7 @@
 #include "ui/SevenSeg.h"
 #include "ui/BitmapText.h"
 #include "core/Input.h"
+#include "core/Mesh.h"
 #include "core/Shader.h"
 #include "vehicle/CarSpecs.h"
 #include "vehicle/CarModel.h"
@@ -19,7 +20,7 @@ static void Background()
 {
 	glClearColor(0.025f, 0.04f, 0.065f, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
-static void Preview(const Game& g, CarType type, float x, float y, float size)
+static void Preview(const Game& g, CarType type, float x, float y, float size, float yaw)
 {
 	glViewport((int)((x - size / 2) * gWidth / 1280), (int)((720 - y - size / 2) * gHeight / 720),
 		std::max(1, (int)(size * gWidth / 1280)), std::max(1, (int)(size * gHeight / 720)));
@@ -27,45 +28,154 @@ static void Preview(const Game& g, CarType type, float x, float y, float size)
 	Shader_SetMat4("view", glm::lookAt(eye, glm::vec3(0, 0.8f, 0), glm::vec3(0, 1, 0)));
 	Shader_SetMat4("projection", glm::perspective(glm::radians(40.0f), (float)gWidth / gHeight * 720 / 1280, 0.1f, 100.0f));
 	Lighting_Apply(g, eye);
-	CarModel_DrawAt(type, glm::rotate(glm::mat4(1), (float)glfwGetTime() * 0.5f, glm::vec3(0, 1, 0)), 0, 0, 1);
+	CarModel_DrawAt(type, glm::rotate(glm::mat4(1), yaw, glm::vec3(0, 1, 0)), 0, 0, 1);
 	glViewport(0, 0, gWidth, gHeight);
 }
+namespace
+{
+struct TitleRect
+{
+	float x, y, w, h;
+
+	bool Contains(glm::vec2 p) const
+	{
+		return p.x >= x && p.x < x + w && p.y >= y && p.y < y + h;
+	}
+
+	void Draw(glm::vec4 color) const { Hud_Rect(x, y, w, h, color); }
+};
+
+constexpr TitleRect HERO{56, 52, 1168, 364};
+constexpr TitleRect START_BUTTON{92, 304, 254, 60};
+constexpr TitleRect COURSE_CARDS[] = {{56, 474, 572, 137}, {652, 474, 572, 137}};
+
+glm::vec2 TitleCursor()
+{
+	double x, y;
+	int w, h;
+	glfwGetCursorPos(gWindow, &x, &y);
+	glfwGetWindowSize(gWindow, &w, &h);
+	return {float(x * 1280 / std::max(w, 1)), float(y * 720 / std::max(h, 1))};
+}
+
+Vertex UiVertex(glm::vec2 point)
+{
+	return {{point.x, point.y, 0}, {0, 0, 1}, {0, 0}};
+}
+
+void AddTitleQuad(std::vector<Vertex>& v, glm::vec2 a, glm::vec2 b, glm::vec2 c, glm::vec2 d)
+{
+	v.insert(v.end(), {UiVertex(a), UiVertex(b), UiVertex(c), UiVertex(a), UiVertex(c), UiVertex(d)});
+}
+
+void DrawTitleMesh(const Mesh& mesh, glm::vec4 color, glm::mat4 model = glm::mat4(1))
+{
+	DrawOpt style;
+	style.lit = false;
+	style.color = color;
+	Draw_Mesh(mesh, model, style);
+}
+
+void DrawTitleBackdrop()
+{
+	static const Mesh road = [] {
+		std::vector<Vertex> v;
+		AddTitleQuad(v, {848, 52}, {1139, 52}, {1224, 416}, {619, 416});
+		return Mesh_Create(v);
+	}();
+	static const Mesh markings = [] {
+		std::vector<Vertex> v;
+		AddTitleQuad(v, {849, 52}, {852, 52}, {624, 416}, {619, 416});
+		AddTitleQuad(v, {1135, 52}, {1139, 52}, {1224, 416}, {1219, 416});
+		constexpr float dashes[][4] = {{992, 94, 990, 111}, {983, 144, 980, 169},
+			{973, 206, 969, 239}, {960, 285, 952, 330}, {943, 379, 938, 416}};
+		for (const auto& dash : dashes)
+			AddTitleQuad(v, {dash[0], dash[1]}, {dash[0] + 4, dash[1]},
+				{dash[2] + 5, dash[3]}, {dash[2], dash[3]});
+		return Mesh_Create(v);
+	}();
+	HERO.Draw({0.047f, 0.075f, 0.124f, 1});
+	DrawTitleMesh(road, {0.079f, 0.119f, 0.181f, 1});
+	DrawTitleMesh(markings, {0.158f, 0.226f, 0.315f, 1});
+	Hud_Rect(HERO.x, HERO.y, HERO.w, 1, {0.17f, 0.26f, 0.37f, 1});
+	Hud_Rect(HERO.x, HERO.y, 212, 3, CYAN);
+	Hud_Rect(HERO.x, HERO.y + HERO.h - 1, HERO.w, 1, {0.14f, 0.21f, 0.31f, 1});
+}
+
+void DrawCourseCard(int map, glm::vec2 cursor)
+{
+	const TitleRect& card = COURSE_CARDS[map];
+	const bool fast = map == 0;
+	const glm::vec4 accent = fast ? CYAN : GOLD;
+	const bool hovered = card.Contains(cursor);
+	const glm::vec3 base(0.046f, 0.071f, 0.111f);
+	card.Draw(glm::vec4(glm::mix(base, glm::vec3(accent), hovered ? 0.16f : 0.075f), 1));
+	Hud_Rect(card.x, card.y, 4, card.h, accent);
+
+	const float textX = card.x + 26;
+	const float detailY = card.y + 83;
+	Text_Draw(textX, card.y + 28, MAPS[map], 30, WHITE);
+	const std::string feature = fast ? "긴 추월 직선" : "연속 좌우 코너";
+	Text_Draw(textX, detailY, feature, 19, accent);
+	Text_Draw(textX + Text_Width(feature, 19) + 14, detailY,
+		fast ? "·  인필드 S자와 헤어핀" : "·  도심 부스트 구간", 19, MUTED);
+	Text_Draw(card.x + card.w - 54, card.y + 51, "→", 29, accent);
+}
+}
+
 void Screens_UpdateTitle(Game& g)
 {
-	Title("Enter로 선택 | 서킷 카드를 클릭하세요");
+	Title("Enter로 시작");
 	static bool previous = false;
-	bool down = glfwGetMouseButton(gWindow, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-	if (down && !previous)
-	{
-		double x, y; int w, h; glfwGetCursorPos(gWindow, &x, &y); glfwGetWindowSize(gWindow, &w, &h);
-		x = x * 1280 / std::max(1, w); y = y * 720 / std::max(1, h);
-		if (y >= 496 && y <= 586)
-			for (int map = 0; map < 2; ++map)
-				if (x >= 170 + map * 490 && x <= 620 + map * 490)
-				{ g.settings.mapId = map; g.state = GameState::Select; }
-	}
+	const bool down = glfwGetMouseButton(gWindow, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+	const bool pressed = down && !previous;
 	previous = down;
+	if (pressed)
+	{
+		const glm::vec2 cursor = TitleCursor();
+		for (int map = 0; map < 2; ++map)
+		{
+			if (!COURSE_CARDS[map].Contains(cursor)) continue;
+			g.settings.mapId = map;
+			g.state = GameState::Select;
+			return;
+		}
+		if (START_BUTTON.Contains(cursor)) g.state = GameState::Select;
+	}
 	if (Input_Pressed(GLFW_KEY_ENTER) || Input_Pressed(GLFW_KEY_KP_ENTER)) g.state = GameState::Select;
 }
-void Screens_DrawTitle(const Game& g)
+
+void Screens_DrawTitle(const Game&)
 {
-	Background(); Preview(g, CarType::Speed, 640, 335, 440);
+	Background();
 	Hud_Begin();
-	Text_Draw(70, 38, "3D 아케이드 레이싱", 18, CYAN);
-	Center("ZERO BRAKE", 88, 66, WHITE);
-	Center("차량 3종, 서킷 2개. 가장 먼저 결승선을 통과하세요.", 180, 19, MUTED);
-	for (int i = 0; i < 2; ++i)
-	{
-		float x = 170.0f + i * 490;
-		Hud_Rect(x, 496, 450, 90, glm::vec4(0.08f, 0.13f, 0.2f, 0.95f));
-		Hud_Rect(x, 496, 4, 90, i == 0 ? CYAN : GOLD);
-		Text_Draw(x + 22, 516, MAPS[i], 19, WHITE);
-		Text_Draw(x + 22, 554, i == 0 ? "추월 직선 · 인필드 S자 · 헤어핀" : "도심 좌우 코너 · 부스트 직선", 17, MUTED);
-	}
-	Center("Enter로 시작  /  서킷 카드를 클릭해 선택", 625, 18, CYAN);
-	Center("↑ 가속  ↓ 제동·후진  ← → 조향  Space 드리프트  Shift 부스트  Q 종료", 678, 17, MUTED);
+	DrawTitleBackdrop();
+	Hud_End();
+
+	static const Game showroom;
+	const float yaw = -0.08f + 0.21f * std::sin((float)glfwGetTime() * 0.65f);
+	Preview(showroom, CarType::Speed, 944, 229, 406, yaw);
+
+	Hud_Begin();
+	Text_Draw(92, 96, "ZERO BRAKE", 83, WHITE);
+	Hud_Rect(94, 210, 3, 34, CYAN);
+	Text_Draw(111, 205, "가장 먼저 결승선을 통과하세요", 31, glm::vec4(0.82f, 0.95f, 1.0f, 1));
+
+	const glm::vec2 cursor = TitleCursor();
+	START_BUTTON.Draw(START_BUTTON.Contains(cursor) ? glm::vec4(0.55f, 0.94f, 1.0f, 1) : CYAN);
+	const glm::vec4 ink(0.025f, 0.063f, 0.092f, 1);
+	Text_Draw(113, 318, "게임 시작", 25, ink);
+	Hud_Rect(259, 318, 69, 32, glm::vec4(0.04f, 0.16f, 0.24f, 0.18f));
+	Text_Draw(271, 324, "Enter", 17, ink);
+
+	Text_Draw(56, 438, "서킷 카드를 클릭해 선택", 20, WHITE);
+	DrawCourseCard(0, cursor);
+	DrawCourseCard(1, cursor);
+	Hud_Rect(56, 647, 1168, 1, glm::vec4(0.16f, 0.24f, 0.35f, 1));
+	Center("↑ 가속   ↓ 제동·후진   ← → 조향   Space 드리프트   Shift 부스트   Q 종료", 670, 17, MUTED);
 	Hud_End();
 }
+
 bool Screens_UpdateSelect(Game& g)
 {
 	auto& s = g.settings;
@@ -81,7 +191,7 @@ bool Screens_UpdateSelect(Game& g)
 }
 void Screens_DrawSelect(const Game& g)
 {
-	Background(); Preview(g, g.settings.playerCar, 930, 300, 450);
+	Background(); Preview(g, g.settings.playerCar, 930, 300, 450, (float)glfwGetTime() * 0.5f);
 	Hud_Begin();
 	Text_Draw(60, 45, "경기 설정", 40, WHITE);
 	Text_Draw(60, 107, "차량과 서킷, 상대 차량 수를 선택하세요", 18, MUTED);

@@ -75,7 +75,22 @@ void Hud_DrawRace(const Game& g)
 	Text_Draw(20, 660, "남은 시간", 17, cyan);
 	SevenSeg_Text(20, 680, Hud_FormatTime(remain), 24, remain < 30 ? glm::vec4(1, 0.3f, 0.2f, 1) : white);
 	Text_Draw(278, 686, "C 시점 전환   M 지도   P 일시정지   R 복귀", 17, white);
-	if (p.handbrakeOn) Text_Draw(540, 610, "드리프트", 23, gold);
+	if (p.driftBoostTime > 0.0f && !p.finished)
+	{
+		const std::string message = "탈출 부스트!";
+		Hud_Rect(486, 587, 308, 55, panel);
+		Hud_Rect(486, 587, 308, 3, cyan);
+		Text_Draw((1280 - Text_Width(message, 28)) * 0.5f, 599, message, 28, cyan);
+	}
+	else if (p.driftCharge > 0.0f || p.driftExitWindow > 0.0f)
+	{
+		const bool ready = p.driftCharge >= 1.0f || p.driftExitWindow > 0.0f;
+		const std::string message = ready ? (p.handbrakeOn ? "Space 떼고  ↑ 가속" : "차체를 바로잡고  ↑ 가속") : "드리프트 충전";
+		Hud_Rect(486, 587, 308, 55, panel);
+		Text_Draw((1280 - Text_Width(message, 20)) * 0.5f, 596, message, 20, ready ? gold : white);
+		Hud_Rect(508, 625, 264, 5, glm::vec4(1, 1, 1, 0.18f));
+		Hud_Rect(508, 625, 264 * (ready ? 1.0f : p.driftCharge), 5, ready ? gold : cyan);
+	}
 	if (g.state == GameState::Race && g.race.time < 1.0f)
 		Text_Draw((1280 - Text_Width("출발!", 70)) * 0.5f, 280, "출발!", 70, cyan);
 	// 완주 후 결과 화면까지 카운트다운 (그동안 다른 차들은 계속 달림)

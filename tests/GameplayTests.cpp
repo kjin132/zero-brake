@@ -121,6 +121,57 @@ static void AbilityTests()
         Check(fast.speed <= CarSpec_Get(fast.type).maxSpeed * 1.25f + 0.001f, "held throttle respects boosted speed limit");
     }
 }
+static void DriftStep(Car& car, const CarInput& in, bool contact = false)
+{
+    constexpr float dt = 1.0f / 120.0f;
+    CarAbility_Update(car, in, dt);
+    CarPhysics_Update(car, in, dt);
+    CarAbility_ResolveDrift(car, in, dt, contact);
+}
+static void DriftBoostTests()
+{
+    Car base; base.isPlayer = true; base.speed = 24; base.boostGauge = 0.25f;
+    CarInput drift; drift.throttle = 1; drift.handbrake = true; drift.steer = 1;
+    CarInput accelerate; accelerate.throttle = 1;
+    CarInput straight = drift; straight.steer = 0;
+    Car car = base;
+    for (int i = 0; i < 100; ++i) DriftStep(car, straight);
+    for (int i = 0; i < 40; ++i) DriftStep(car, accelerate);
+    Check(car.driftBoostTime == 0 && car.boostGauge < 0.35f,
+        "holding Space on a straight earns no drift or extra gauge charge");
+
+    car = base;
+    for (int i = 0; i < 27; ++i) DriftStep(car, drift);
+    for (int i = 0; i < 40; ++i) DriftStep(car, accelerate);
+    Check(car.driftBoostTime == 0, "brief drift does not earn exit boost");
+
+    car = base;
+    for (int i = 0; i < 84; ++i) DriftStep(car, drift);
+    Check(car.driftCharge >= 1 && car.boostTime == 0, "sustained clean drift arms the reward");
+    const Car charged = car;
+    DriftStep(car, accelerate);
+    Check(car.driftExitWindow > 0 && car.driftBoostTime == 0, "exit waits for the slide to straighten");
+    for (int i = 0; i < 40; ++i) DriftStep(car, accelerate);
+    Check(car.driftBoostTime > 0 && CarAbility_AccelScale(car) > 1 && car.boostGauge >= charged.boostGauge,
+        "straightening under throttle gives a free exit boost");
+    for (int i = 0; i < 110; ++i) DriftStep(car, accelerate);
+    Check(car.driftBoostTime == 0 && car.boostTime == 0, "exit boost expires without Shift or a pad");
+
+    car = charged;
+    DriftStep(car, accelerate, true);
+    for (int i = 0; i < 40; ++i) DriftStep(car, accelerate);
+    Check(car.driftBoostTime == 0, "collision on release cancels the pending reward");
+
+    car = charged;
+    DriftStep(car, drift, true);
+    for (int i = 0; i < 96; ++i) DriftStep(car, drift);
+    Check(car.driftCharge == 0, "drift interrupted by contact cannot rearm until Space is released");
+
+    car = charged;
+    for (int i = 0; i < 110; ++i) DriftStep(car, {});
+    for (int i = 0; i < 40; ++i) DriftStep(car, accelerate);
+    Check(car.driftBoostTime == 0, "an unused exit reward expires");
+}
 static void PlayerHandlingTests()
 {
     Car coast;
@@ -166,8 +217,9 @@ static void CollisionTests()
     edgeCar.pos = {10.1f, 0, 30};
     Collision_Update(g);
     Check(std::fabs(edgeCar.pos.x - 10.1f) < 0.001f, "car can drive partly on the visible curb");
-    g.cars[0].pos = {11.1f,0,30}; g.cars[0].yaw = 0.8f;
-    Collision_Update(g);
+    g.cars[0].pos = {11.1f,0,30};
+    g.cars[0].yaw = 0.8f;
+    Check(Collision_Update(g), "player wall contact is reported to the drift reward");
     float support = std::fabs(std::cos(0.8f)) + 2 * std::fabs(std::sin(0.8f));
     Check(std::fabs(g.cars[0].pos.x + support - Track_BarrierHalfWidth(g.track)) < 0.01f, "rotated car footprint stops at the barrier face");
     g = Gates(); g.carCount = 2; g.cars[1] = g.cars[0];
@@ -254,6 +306,41 @@ static void PreviewBoostApproach(Game& g, size_t padIndex, const std::string& sn
     Snapshot(view, snapshot);
     Camera_Reset(g);
 }
+static void CheckNightDriftExit(const Game& g)
+{
+    Game view = g;
+    view.viewMode = ViewMode::Chase;
+    view.race.time = 5;
+    Car& car = view.cars[0];
+    // Right turn into the first downtown boost straight.
+    const int entry = Track_NearestIndex(view.track, {70.57f, 0, 45.39f});
+    const glm::vec3 tangent = view.track.center[entry + 1] - view.track.center[entry - 1];
+    car.pos = view.track.center[entry];
+    car.yaw = std::atan2(tangent.x, tangent.z);
+    car.speed = 21;
+    bool contacted = false;
+    auto step = [&](const CarInput& in)
+    {
+        constexpr float dt = 1.0f / 120.0f;
+        CarAbility_Update(car, in, dt);
+        CarPhysics_Update(car, in, dt);
+        const bool hit = Collision_Update(view);
+        contacted = contacted || hit;
+        CarAbility_ResolveDrift(car, in, dt, hit);
+    };
+    CarInput in;
+    in.throttle = 1; in.steer = 1; in.handbrake = true;
+    for (int i = 0; i < 75; ++i) step(in);
+    Check(!contacted && car.driftCharge >= 1, "technical circuit corner can arm drift boost without wall contact");
+    Camera_Reset(view);
+    Snapshot(view, "drift-ready");
+    in.steer = 0; in.handbrake = false;
+    for (int i = 0; i < 50 && car.driftBoostTime <= 0; ++i) step(in);
+    Check(!contacted && car.driftBoostTime > 0, "clean technical circuit corner exit activates drift boost");
+    Camera_Reset(view);
+    Snapshot(view, "drift-exit-boost");
+    Camera_Reset(g);
+}
 static void RenderTests()
 {
     auto root = std::filesystem::path(__FILE__).parent_path().parent_path() / "ZeroBrake";
@@ -273,6 +360,7 @@ static void RenderTests()
     g.viewMode = ViewMode::FirstPerson; Snapshot(g, "first-person");
     g.settings.mapId = 1; Game_StartRace(g); g.state = GameState::Race; Snapshot(g, "race-technical");
     PreviewBoostApproach(g, 0, "night-boost-straight");
+    CheckNightDriftExit(g);
     g.state = GameState::Result;
     for (int i = 0; i < g.carCount; ++i) { g.cars[i].rank = i+1; g.cars[i].finished = true; g.cars[i].finishTime = 90.0f+i*2; }
     g.race.time = 90; g.race.bestLap = 29;
@@ -298,7 +386,7 @@ int main(int argc, char**)
         glfwMakeContextCurrent(gWindow); glewExperimental = GL_TRUE;
         if (glewInit() != GLEW_OK) throw std::runtime_error("GLEW init");
         Mesh_InitPrimitives();
-        AbilityTests(); PlayerHandlingTests(); CollisionTests(); RulesTests(); CircuitTests(); RenderTests();
+        AbilityTests(); DriftBoostTests(); PlayerHandlingTests(); CollisionTests(); RulesTests(); CircuitTests(); RenderTests();
         { std::ofstream corrupt("save/ghost_layout3_4.txt"); corrupt << "ZB_GHOST_1 4 5 999999999"; }
         Text_Shutdown(); glfwDestroyWindow(gWindow); glfwTerminate();
         std::cout << checks << " checks passed\n"; return 0;

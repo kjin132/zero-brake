@@ -2,4 +2,4 @@
 #pragma once
 #include "core/GameTypes.h"
 
-void Collision_Update(Game& g);
+bool Collision_Update(Game& g);  // 이번 스텝에 플레이어가 벽, 장애물 또는 다른 차와 접촉했으면 true

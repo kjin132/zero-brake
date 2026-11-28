@@ -88,6 +88,7 @@ static void UpdateRace(Game& g, float dt)
 {
 	const int steps = std::max(1, (int)std::ceil(dt * 120.0f));
 	const float step = dt / steps;
+	const CarInput playerInput = ReadPlayerInput();
 	for (int sub = 0; sub < steps; ++sub)
 	{
 	// 1) 차량 이동
@@ -97,13 +98,14 @@ static void UpdateRace(Game& g, float dt)
 		if (!c.active) continue;
 		CarInput in;
 		if (c.finished) in.brake = 1.0f;                 // 완주한 차는 멈춤
-		else if (c.isPlayer) in = ReadPlayerInput();
+		else if (c.isPlayer) in = playerInput;
 		else in = AIDriver_Think(g, c, step);              // [우석]
 		CarAbility_Update(c, in, step);                    // [현조] 핸드브레이크·부스트
 		CarPhysics_Update(c, in, step);                    // [우석] 가속·조향·바퀴 회전
 	}
 	// 2) 충돌 보정 [우석]
-	Collision_Update(g);
+	const bool playerContact = Collision_Update(g);
+	CarAbility_ResolveDrift(g.cars[0], playerInput, step, playerContact);
 	// 3) 체크포인트·랩·순위·제한 시간 [우석]
 	RaceRules_Update(g, step);
 	// 4) 고스트 기록·재생 [우석]

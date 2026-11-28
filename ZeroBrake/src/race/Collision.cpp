@@ -96,20 +96,22 @@ void HitStatic(Car& c, glm::vec3 n, float restitution)
 	}
 }
 
-void Walls(const Track& t, Car& c)
+bool Walls(const Track& t, Car& c)
 {
 	glm::vec3 nearest, tangent;
 	float distance = Track_DistanceFromCenter(t, c.pos, &nearest, &tangent);
-	if (distance < 0.0001f) return;
+	if (distance < 0.0001f) return false;
 	glm::vec3 outward = (c.pos - nearest) / distance; outward.y = 0;
 	float limit = std::max(0.1f, Track_BarrierHalfWidth(t) - Radius(CarBox(c), outward));
-	if (distance <= limit) return;
+	if (distance <= limit) return false;
 	c.pos = nearest + outward * limit;      // 1) 위치 보정
 	HitStatic(c, -outward, WALL_RESTITUTION);   // 2) 벽에서 도로 안쪽 방향으로 반발
+	return true;
 }
 
-void Obstacles(const Track& t, Car& c)
+bool Obstacles(const Track& t, Car& c)
 {
+	bool contacted = false;
 	for (const Obstacle& o : t.obstacles)
 	{
 		Box b = { o.pos, {1, 0, 0}, {0, 0, 1}, o.size.x * 0.5f, o.size.z * 0.5f };
@@ -117,27 +119,31 @@ void Obstacles(const Track& t, Car& c)
 		if (!Overlap(CarBox(c), b, normal, depth)) continue;
 		c.pos -= normal * (depth + 0.01f);
 		HitStatic(c, -normal, OBSTACLE_RESTITUTION);
+		contacted = true;
 	}
+	return contacted;
 }
 
-void Cars(Car& a, Car& b)
+bool Cars(Car& a, Car& b)
 {
 	glm::vec3 normal; float depth;
-	if (!Overlap(CarBox(a), CarBox(b), normal, depth)) return;
+	if (!Overlap(CarBox(a), CarBox(b), normal, depth)) return false;
 	// 1) 위치 보정: 반씩 밀어냄
 	a.pos -= normal * (depth * 0.5f + 0.005f);
 	b.pos += normal * (depth * 0.5f + 0.005f);
 	// 2) 다가가는 중일 때만 충격량 (같은 질량): a 는 뒤로, b 는 앞으로
 	float closing = glm::dot(Car_Velocity(a) - Car_Velocity(b), normal);
-	if (closing <= 0.0f) return;
+	if (closing <= 0.0f) return true;
 	float j = closing * (1.0f + CAR_RESTITUTION) * 0.5f;
 	ApplyVelocityChange(a, -normal * j);
 	ApplyVelocityChange(b, normal * j);
+	return true;
 }
 }
 
-void Collision_Update(Game& g)
+bool Collision_Update(Game& g)
 {
+	bool playerContact = false;
 	// 두 번 풀어 차량끼리 밀린 결과가 벽/장애물 안에 남지 않도록 한다.
 	for (int pass = 0; pass < 2; ++pass)
 	{
@@ -145,9 +151,20 @@ void Collision_Update(Game& g)
 		{
 			if (!g.cars[i].active) continue;
 			for (int j = i + 1; j < g.carCount; ++j)
-				if (g.cars[j].active) Cars(g.cars[i], g.cars[j]);
+			{
+				if (!g.cars[j].active) continue;
+				if (Cars(g.cars[i], g.cars[j]) && (g.cars[i].isPlayer || g.cars[j].isPlayer))
+					playerContact = true;
+			}
 		}
 		for (int i = 0; i < g.carCount; ++i)
-			if (g.cars[i].active) { Obstacles(g.track, g.cars[i]); Walls(g.track, g.cars[i]); }
+		{
+			Car& car = g.cars[i];
+			if (!car.active) continue;
+			const bool hitObstacle = Obstacles(g.track, car);
+			const bool hitWall = Walls(g.track, car);
+			if (car.isPlayer && (hitObstacle || hitWall)) playerContact = true;
+		}
 	}
+	return playerContact;
 }

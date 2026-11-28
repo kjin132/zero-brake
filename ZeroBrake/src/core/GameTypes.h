@@ -71,7 +71,7 @@ struct Car
 	bool startedLap = false; // 첫 출발선 통과는 랩 시작, 완주 아님
 	float boostGauge = 1.0f;   // 0~1
 	float driftCharge = 0.0f;  // 유효한 드리프트 진행도 (0~1)
-	float driftExitWindow = 0.0f; // Space를 놓은 뒤 자세를 잡을 수 있는 시간
+	float driftExitWindow = 0.0f; // Space를 놓은 뒤 가속 입력을 기다리는 시간
 	float driftBoostTime = 0.0f;  // 탈출 부스트의 남은 시간
 	bool driftInterrupted = false; // 충돌 후 Space를 놓을 때까지 다시 충전하지 않음
 

@@ -4,10 +4,9 @@
 namespace
 {
 constexpr float DRIFT_MIN_SPEED = 10.0f;
-constexpr float DRIFT_MIN_ANGLE = 9.0f * PI / 180.0f;
-constexpr float DRIFT_HOLD_TIME = 0.45f;
-constexpr float DRIFT_EXIT_WINDOW = 0.80f;
-constexpr float DRIFT_EXIT_ANGLE = 7.0f * PI / 180.0f;
+constexpr float DRIFT_MIN_ANGLE = 6.5f * PI / 180.0f;
+constexpr float DRIFT_HOLD_TIME = 0.16f;
+constexpr float DRIFT_EXIT_WINDOW = 0.30f;
 constexpr float DRIFT_BOOST_TIME = 0.90f;
 }
 
@@ -60,11 +59,11 @@ void CarAbility_ResolveDrift(Car& car, const CarInput& in, float dt, bool contac
 		return;
 	}
 
-	const float slip = std::fabs(car.slipAngle);
 	if (in.handbrake)
 	{
 		car.driftExitWindow = 0.0f;
-		const bool sliding = car.handbrakeOn && car.speed >= DRIFT_MIN_SPEED && slip >= DRIFT_MIN_ANGLE;
+		const bool sliding = car.handbrakeOn && car.speed >= DRIFT_MIN_SPEED &&
+			std::fabs(car.slipAngle) >= DRIFT_MIN_ANGLE;
 		if (sliding && !car.driftInterrupted && car.driftBoostTime <= 0.0f)
 			car.driftCharge = std::min(1.0f, car.driftCharge + dt / DRIFT_HOLD_TIME);
 		else
@@ -82,7 +81,8 @@ void CarAbility_ResolveDrift(Car& car, const CarInput& in, float dt, bool contac
 		car.driftExitWindow = 0.0f;
 		return;
 	}
-	if (in.throttle > 0.0f && slip <= DRIFT_EXIT_ANGLE)
+	// 충전을 마친 뒤에는 Space를 놓고 가속하는 즉시 발동한다.
+	if (in.throttle > 0.0f)
 	{
 		car.driftExitWindow = 0.0f;
 		car.driftBoostTime = DRIFT_BOOST_TIME;

@@ -85,7 +85,7 @@ void Hud_DrawRace(const Game& g)
 	else if (p.driftCharge > 0.0f || p.driftExitWindow > 0.0f)
 	{
 		const bool ready = p.driftCharge >= 1.0f || p.driftExitWindow > 0.0f;
-		const std::string message = ready ? (p.handbrakeOn ? "Space 떼고  ↑ 가속" : "차체를 바로잡고  ↑ 가속") : "드리프트 충전";
+		const std::string message = ready ? (p.handbrakeOn ? "Space 떼고  ↑ 가속" : "↑ 가속하면 부스트") : "드리프트 충전";
 		Hud_Rect(486, 587, 308, 55, panel);
 		Text_Draw((1280 - Text_Width(message, 20)) * 0.5f, 596, message, 20, ready ? gold : white);
 		Hud_Rect(508, 625, 264, 5, glm::vec4(1, 1, 1, 0.18f));

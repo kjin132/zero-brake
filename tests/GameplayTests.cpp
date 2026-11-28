@@ -141,19 +141,18 @@ static void DriftBoostTests()
         "holding Space on a straight earns no drift or extra gauge charge");
 
     car = base;
-    for (int i = 0; i < 27; ++i) DriftStep(car, drift);
+    for (int i = 0; i < 12; ++i) DriftStep(car, drift);
     for (int i = 0; i < 40; ++i) DriftStep(car, accelerate);
     Check(car.driftBoostTime == 0, "brief drift does not earn exit boost");
 
     car = base;
-    for (int i = 0; i < 84; ++i) DriftStep(car, drift);
-    Check(car.driftCharge >= 1 && car.boostTime == 0, "sustained clean drift arms the reward");
+    for (int i = 0; i < 30; ++i) DriftStep(car, drift);
+    Check(car.driftCharge >= 1 && car.boostTime == 0, "a quarter-second clean drift arms the reward");
     const Car charged = car;
     DriftStep(car, accelerate);
-    Check(car.driftExitWindow > 0 && car.driftBoostTime == 0, "exit waits for the slide to straighten");
-    for (int i = 0; i < 40; ++i) DriftStep(car, accelerate);
     Check(car.driftBoostTime > 0 && CarAbility_AccelScale(car) > 1 && car.boostGauge >= charged.boostGauge,
-        "straightening under throttle gives a free exit boost");
+        "releasing Space under throttle gives an immediate free boost");
+    Check(std::fabs(car.slipAngle) > glm::radians(7.0f), "exit boost does not wait for full straightening");
     for (int i = 0; i < 110; ++i) DriftStep(car, accelerate);
     Check(car.driftBoostTime == 0 && car.boostTime == 0, "exit boost expires without Shift or a pad");
 
@@ -168,7 +167,13 @@ static void DriftBoostTests()
     Check(car.driftCharge == 0, "drift interrupted by contact cannot rearm until Space is released");
 
     car = charged;
-    for (int i = 0; i < 110; ++i) DriftStep(car, {});
+    for (int i = 0; i < 18; ++i) DriftStep(car, {});
+    Check(car.driftExitWindow > 0 && car.driftBoostTime == 0, "release allows time to switch to throttle");
+    DriftStep(car, accelerate);
+    Check(car.driftBoostTime > 0, "throttle within the grace period activates the reward");
+
+    car = charged;
+    for (int i = 0; i < 39; ++i) DriftStep(car, {});
     for (int i = 0; i < 40; ++i) DriftStep(car, accelerate);
     Check(car.driftBoostTime == 0, "an unused exit reward expires");
 }
@@ -330,13 +335,13 @@ static void CheckNightDriftExit(const Game& g)
     };
     CarInput in;
     in.throttle = 1; in.steer = 1; in.handbrake = true;
-    for (int i = 0; i < 75; ++i) step(in);
-    Check(!contacted && car.driftCharge >= 1, "technical circuit corner can arm drift boost without wall contact");
+    for (int i = 0; i < 30; ++i) step(in);
+    Check(!contacted && car.driftCharge >= 1, "short technical circuit drift arms the reward without wall contact");
     Camera_Reset(view);
     Snapshot(view, "drift-ready");
     in.steer = 0; in.handbrake = false;
-    for (int i = 0; i < 50 && car.driftBoostTime <= 0; ++i) step(in);
-    Check(!contacted && car.driftBoostTime > 0, "clean technical circuit corner exit activates drift boost");
+    step(in);
+    Check(!contacted && car.driftBoostTime > 0, "short technical circuit drift activates boost on release");
     Camera_Reset(view);
     Snapshot(view, "drift-exit-boost");
     Camera_Reset(g);

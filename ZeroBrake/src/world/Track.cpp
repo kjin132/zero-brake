@@ -41,7 +41,8 @@ static constexpr Placement kBlocks[2][2] = {
 	{{0, 0.58f, 0.34f}, {11, 0.24f, -0.34f}}
 };
 
-static Mesh sRoad, sCurbL, sCurbR, sWalls, sPad;
+static Mesh sRoad, sCurbL, sCurbR, sWalls;
+static Mesh sPadFace, sPadRim, sPadArrows;
 
 float Track_BarrierHalfWidth(const Track& t) { return t.roadWidth * 0.5f + CURB_WIDTH; }
 
@@ -128,19 +129,43 @@ static Mesh BuildWalls(const Track& t)
 	return Mesh_Create(vertices);
 }
 
-static Mesh BuildPad()
+static Mesh BuildPadSurface(float innerRadius, float outerRadius)
 {
-	// 보이는 원과 실제 판정에 같은 반지름을 쓴다.
-	constexpr int segments = 32;
+	constexpr int segments = 48;
 	const glm::vec3 up(0, 1, 0);
 	const glm::vec2 uv(0.0f);
 	std::vector<Vertex> vertices;
 	for (int i = 0; i < segments; ++i)
 	{
 		float a = 2 * PI * i / segments, b = 2 * PI * (i + 1) / segments;
-		vertices.insert(vertices.end(), {{{0, 0, 0}, up, uv},
-			{{BOOST_PAD_RADIUS * std::cos(b), 0, BOOST_PAD_RADIUS * std::sin(b)}, up, uv},
-			{{BOOST_PAD_RADIUS * std::cos(a), 0, BOOST_PAD_RADIUS * std::sin(a)}, up, uv}});
+		glm::vec3 dirA(std::cos(a), 0, std::sin(a)), dirB(std::cos(b), 0, std::sin(b));
+		glm::vec3 innerA = dirA * innerRadius, innerB = dirB * innerRadius;
+		glm::vec3 outerA = dirA * outerRadius, outerB = dirB * outerRadius;
+		vertices.insert(vertices.end(), {{innerA, up, uv}, {outerB, up, uv}, {outerA, up, uv}});
+		if (innerRadius > 0)
+			vertices.insert(vertices.end(), {{innerA, up, uv}, {innerB, up, uv}, {outerB, up, uv}});
+	}
+	return Mesh_Create(vertices);
+}
+
+static Mesh BuildPadArrows()
+{
+	const glm::vec3 up(0, 1, 0);
+	const glm::vec2 uv(0.0f);
+	std::vector<Vertex> vertices;
+	for (float z : {-0.64f, 0.76f})
+	{
+		// Two thick chevrons point along local +Z. A slight lift avoids overlap with the pad face.
+		constexpr float height = 0.016f;
+		glm::vec3 tip(0, height, z + 0.6f), notch(0, height, z + 0.10f);
+		glm::vec3 rightFront(1.42f, height, z - 0.29f), rightBack(1.42f, height, z - 0.79f);
+		glm::vec3 leftFront(-rightFront.x, height, rightFront.z), leftBack(-rightBack.x, height, rightBack.z);
+		vertices.insert(vertices.end(), {
+			{tip, up, uv}, {rightFront, up, uv}, {rightBack, up, uv},
+			{tip, up, uv}, {rightBack, up, uv}, {notch, up, uv},
+			{tip, up, uv}, {notch, up, uv}, {leftBack, up, uv},
+			{tip, up, uv}, {leftBack, up, uv}, {leftFront, up, uv}
+		});
 	}
 	return Mesh_Create(vertices);
 }
@@ -183,7 +208,14 @@ void Track_Build(Track& t, int mapId)
 	sCurbL = BuildStrip(t, hw, wall, 0.04f, 2.4f);
 	sCurbR = BuildStrip(t, -wall, -hw, 0.04f, 2.4f);
 	sWalls = BuildWalls(t);
-	if (!sPad.vao) sPad = BuildPad();
+	if (!sPadFace.vao)
+	{
+		// The outer rim uses the gameplay radius, so the visible edge marks where boost activates.
+		constexpr float rimWidth = 0.38f;
+		sPadFace = BuildPadSurface(0, BOOST_PAD_RADIUS - rimWidth);
+		sPadRim = BuildPadSurface(BOOST_PAD_RADIUS - rimWidth, BOOST_PAD_RADIUS);
+		sPadArrows = BuildPadArrows();
+	}
 }
 
 void Track_Draw(const Track& t)
@@ -223,10 +255,20 @@ void Track_Draw(const Track& t)
 		Draw_Box(gate, {(float)i*1.2f,6.0f,-0.38f}, {0.6f,0.55f,0.08f},
 			i % 2 == 0 ? glm::vec4(1) : glm::vec4(0.1f,0.8f,1,1));
 
-	// 야간에도 눈에 들어오는 부스트 패드와 연석에 이어진 방호벽.
-	DrawOpt pad; pad.color = glm::vec4(0.05f, 0.77f, 0.95f, 1); pad.emissive = 0.35f;
+	// 어두운 바탕과 밝은 테두리/화살표를 대비시켜 낮과 밤에 모두 읽히게 한다.
+	DrawOpt padFace; padFace.color = glm::vec4(0.025f, 0.16f, 0.23f, 1); padFace.emissive = 0.20f;
+	DrawOpt padRim; padRim.color = glm::vec4(0.10f, 0.89f, 1.0f, 1); padRim.emissive = 0.65f;
+	DrawOpt padArrows; padArrows.color = glm::vec4(0.93f, 1.0f, 1.0f, 1); padArrows.emissive = 0.75f;
 	for (const glm::vec3& p : t.boostPads)
-		Draw_Mesh(sPad, glm::translate(glm::mat4(1), p + glm::vec3(0, 0.06f, 0)), pad);
+	{
+		glm::vec3 tangent = TangentAt(t, Track_NearestIndex(t, p));
+		float yaw = std::atan2(tangent.x, tangent.z);
+		glm::mat4 model = glm::translate(glm::mat4(1), p + glm::vec3(0, 0.06f, 0));
+		model = glm::rotate(model, yaw, glm::vec3(0, 1, 0));
+		Draw_Mesh(sPadFace, model, padFace);
+		Draw_Mesh(sPadRim, model, padRim);
+		Draw_Mesh(sPadArrows, model, padArrows);
+	}
 
 	DrawOpt wall; wall.color = glm::vec4(0.78f, 0.83f, 0.88f, 1.0f);
 	Draw_Mesh(sWalls, glm::mat4(1), wall);

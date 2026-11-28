@@ -28,7 +28,7 @@ std::filesystem::path SavePath(int key)
 	else if (std::filesystem::exists(path / "src", ec)) path = path.parent_path();
 	else if (path.parent_path().filename() == "build") path = path.parent_path().parent_path();
 	// 새 코스에서는 예전 레이아웃의 랩 시간과 경로를 섞지 않는다.
-	return path / "save" / ("ghost_layout2_" + std::to_string(key) + ".txt");
+	return path / "save" / ("ghost_layout3_" + std::to_string(key) + ".txt");
 }
 bool Finite(const Sample& s)
 {

@@ -10,17 +10,21 @@
 #include "render/Texture.h"
 
 // ---- 조절점 (x, z) ----
-// 맵 0: 고속 서킷 — 긴 직선 + 완만한 곡선, 넓은 도로
+// 맵 0: 관중석 추월 직선 → 바깥 고속 코너 → 인필드 S자 → 큰 헤어핀 → 부스트 직선
 static const glm::vec2 kMap0[] = {
-	{0, 0}, {0, 80}, {10, 130}, {50, 150}, {110, 150}, {150, 130},
-	{160, 85}, {154, 48}, {164, 12}, {170, -22}, {170, -55},
-	{145, -88}, {95, -100}, {42, -80}, {10, -50}
+	{0, 0}, {0, 95}, {0, 165},
+	{18, 210}, {55, 228}, {100, 222}, {136, 192}, {145, 150},
+	{132, 109}, {153, 76}, {201, 70}, {259, 65},
+	{296, 44}, {308, 11}, {293, -18}, {261, -33},
+	{208, -33}, {149, -33}, {109, -50}, {80, -82},
+	{45, -101}, {12, -82}, {0, -43}
 };
-// 맵 1: 연속 코너 → 부스트 직선 → 외곽 코너 → 하단 좌우 전환
+// 맵 1: 도심 좌우 전환 → 시가지 부스트 직선 → 외곽 코너 → 짧은 후반 좌우 전환
 static const glm::vec2 kMap1[] = {
-	{0, 0}, {0, 50}, {16, 76}, {45, 74}, {61, 47}, {83, 32}, {110, 32},
-	{145, 32}, {182, 32}, {209, 25}, {223, 2}, {220, -24}, {200, -43},
-	{169, -58}, {137, -54}, {110, -72}, {74, -70}, {41, -60}, {14, -42}, {4, -23}
+	{0, 0}, {0, 48}, {15, 75}, {46, 78}, {67, 62}, {73, 39}, {94, 26}, {127, 28},
+	{164, 30}, {201, 32}, {234, 22}, {250, -3}, {248, -30}, {229, -49},
+	{198, -54}, {162, -53}, {128, -53}, {105, -71}, {100, -102},
+	{75, -121}, {45, -108}, {25, -84}, {9, -62}, {1, -37}
 };
 
 static const float kRoadWidth[2] = { 16.0f, 12.0f };
@@ -33,15 +37,15 @@ static constexpr float WALL_HEIGHT = 0.76f;
 // 섹션 번호와 0~1 구간 위치를 지정해 패드와 장애물의 위치를 코스마다 설계한다.
 struct Placement { int section; float fraction; float lateral; };
 static constexpr Placement kPads[2][2] = {
-	{{0, 0.34f, 0}, {8, 0.68f, 0}},
-	{{6, 0.08f, 0}, {16, 0.06f, 0}}
+	{{0, 0.42f, 0}, {15, 0.20f, 0}},
+	{{7, 0.08f, 0}, {14, 0.11f, 0}}
 };
 static constexpr Placement kBlocks[2][2] = {
-	{{3, 0.55f, 0.32f}, {11, 0.54f, -0.32f}},
-	{{0, 0.58f, 0.34f}, {11, 0.24f, -0.34f}}
+	{{6, 0.50f, 0.36f}, {19, 0.53f, -0.36f}},
+	{{2, 0.25f, 0.37f}, {17, 0.10f, -0.37f}}
 };
 
-static Mesh sRoad, sCurbL, sCurbR, sWalls;
+static Mesh sRoad, sCurbL, sCurbR, sWalls, sLaneMarks;
 static Mesh sPadFace, sPadRim, sPadArrows;
 
 float Track_BarrierHalfWidth(const Track& t) { return t.roadWidth * 0.5f + CURB_WIDTH; }
@@ -83,6 +87,43 @@ static Mesh BuildStrip(const Track& t, float inner, float outer, float height, f
 		v.push_back({ a, up, {0, v0} }); v.push_back({ c, up, {1, v1} }); v.push_back({ d, up, {0, v1} });
 	}
 	return Mesh_Create(v);
+}
+
+struct TrackSample
+{
+	glm::vec3 pos;
+	glm::vec3 forward;
+};
+
+// 길이가 다른 스플라인 구간에서도 주행 거리를 기준으로 일정하게 배치한다.
+static TrackSample SampleAtDistance(const Track& t, const std::vector<float>& distances, float meters)
+{
+	const int n = (int)t.center.size();
+	const auto next = std::upper_bound(distances.begin(), distances.end(), meters);
+	const int i = std::min((int)(next - distances.begin()) - 1, n - 1);
+	const int j = (i + 1) % n;
+	const float u = (meters - distances[i]) / (distances[i + 1] - distances[i]);
+	return {glm::mix(t.center[i], t.center[j], u), glm::normalize(glm::mix(TangentAt(t, i), TangentAt(t, j), u))};
+}
+
+static Mesh BuildLaneMarks(const Track& t, const std::vector<float>& distances)
+{
+	constexpr float spacing = 9.0f;
+	const glm::vec3 up(0, 1, 0);
+	const glm::vec2 uv(0.0f);
+	std::vector<Vertex> vertices;
+	for (float meters = spacing; meters < distances.back() - 4.0f; meters += spacing)
+	{
+		const TrackSample sample = SampleAtDistance(t, distances, meters);
+		const glm::vec3 pos = sample.pos + glm::vec3(0, 0.042f, 0);
+		const glm::vec3 along = sample.forward * 1.25f;
+		const glm::vec3 side(-sample.forward.z * 0.09f, 0, sample.forward.x * 0.09f);
+		const glm::vec3 a = pos - along - side, b = pos - along + side;
+		const glm::vec3 c = pos + along + side, d = pos + along - side;
+		vertices.insert(vertices.end(), {{a, up, uv}, {b, up, uv}, {c, up, uv},
+			{a, up, uv}, {c, up, uv}, {d, up, uv}});
+	}
+	return Mesh_Create(vertices);
 }
 
 static glm::vec3 TrackPosition(const Track& t, const Placement& placement)
@@ -187,11 +228,14 @@ void Track_Build(Track& t, int mapId)
 			t.center.push_back(glm::vec3(p.x, 0.0f, p.y));
 		}
 
-	int n = (int)t.center.size();
-	for (int c = 0; c < kCheckpointCount; c++)
+	const int n = (int)t.center.size();
+	std::vector<float> distances(n + 1, 0.0f);
+	for (int i = 0; i < n; ++i)
+		distances[i + 1] = distances[i] + glm::length(t.center[(i + 1) % n] - t.center[i]);
+	for (int c = 0; c < kCheckpointCount; ++c)
 	{
-		int idx = c * n / kCheckpointCount;
-		t.checkpoints.push_back({ t.center[idx], TangentAt(t, idx), Track_BarrierHalfWidth(t) });
+		const TrackSample gate = SampleAtDistance(t, distances, distances.back() * c / kCheckpointCount);
+		t.checkpoints.push_back({gate.pos, gate.forward, Track_BarrierHalfWidth(t)});
 	}
 	t.startPos = t.checkpoints[0].pos;
 	t.startYaw = std::atan2(t.checkpoints[0].forward.x, t.checkpoints[0].forward.z);
@@ -201,13 +245,14 @@ void Track_Build(Track& t, int mapId)
 	for (const Placement& block : kBlocks[layout])
 		t.obstacles.push_back({TrackPosition(t, block), {1.4f, 1.0f, 1.4f}});
 
-	Mesh_Destroy(sRoad); Mesh_Destroy(sCurbL); Mesh_Destroy(sCurbR); Mesh_Destroy(sWalls);
+	Mesh_Destroy(sRoad); Mesh_Destroy(sCurbL); Mesh_Destroy(sCurbR); Mesh_Destroy(sWalls); Mesh_Destroy(sLaneMarks);
 	const float hw = t.roadWidth * 0.5f;
 	const float wall = Track_BarrierHalfWidth(t);
 	sRoad = BuildStrip(t, -hw, hw, 0.02f, t.roadWidth);
 	sCurbL = BuildStrip(t, hw, wall, 0.04f, 2.4f);
 	sCurbR = BuildStrip(t, -wall, -hw, 0.04f, 2.4f);
 	sWalls = BuildWalls(t);
+	sLaneMarks = BuildLaneMarks(t, distances);
 	if (!sPadFace.vao)
 	{
 		// The outer rim uses the gameplay radius, so the visible edge marks where boost activates.
@@ -238,14 +283,9 @@ void Track_Draw(const Track& t)
 		Draw_Mesh(gQuad, m, fin);
 	}
 
-	// 점선 중앙 차선과 출발선 아치로 진행 방향을 읽기 쉽게 한다.
-	for (int i = 0; i < (int)t.center.size(); i += 5)
-	{
-		glm::vec3 tg = TangentAt(t, i);
-		glm::mat4 m = glm::translate(glm::mat4(1), t.center[i] + glm::vec3(0, 0.045f, 0));
-		m = glm::rotate(m, std::atan2(tg.x, tg.z), glm::vec3(0,1,0));
-		Draw_Box(m, {0,0,0}, {0.16f,0.015f,1.8f}, glm::vec4(0.95f,0.87f,0.45f,1));
-	}
+	DrawOpt laneMark; laneMark.color = glm::vec4(0.95f, 0.87f, 0.45f, 1);
+	Draw_Mesh(sLaneMarks, glm::mat4(1), laneMark);
+	// 출발선 아치
 	glm::mat4 gate = glm::rotate(glm::translate(glm::mat4(1), t.startPos), t.startYaw, glm::vec3(0,1,0));
 	float post = Track_BarrierHalfWidth(t) + 0.4f;
 	Draw_Box(gate, {-post,3.0f,0}, {0.8f,6.0f,0.8f}, glm::vec4(0.18f,0.23f,0.3f,1));

@@ -299,7 +299,7 @@ int main(int argc, char**)
         if (glewInit() != GLEW_OK) throw std::runtime_error("GLEW init");
         Mesh_InitPrimitives();
         AbilityTests(); PlayerHandlingTests(); CollisionTests(); RulesTests(); CircuitTests(); RenderTests();
-        { std::ofstream corrupt("save/ghost_layout2_4.txt"); corrupt << "ZB_GHOST_1 4 5 999999999"; }
+        { std::ofstream corrupt("save/ghost_layout3_4.txt"); corrupt << "ZB_GHOST_1 4 5 999999999"; }
         Text_Shutdown(); glfwDestroyWindow(gWindow); glfwTerminate();
         std::cout << checks << " checks passed\n"; return 0;
     }

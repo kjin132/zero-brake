@@ -60,7 +60,7 @@ void Screens_DrawTitle(const Game& g)
 		Hud_Rect(x, 496, 450, 90, glm::vec4(0.08f, 0.13f, 0.2f, 0.95f));
 		Hud_Rect(x, 496, 4, 90, i == 0 ? CYAN : GOLD);
 		Text_Draw(x + 22, 516, MAPS[i], 19, WHITE);
-		Text_Draw(x + 22, 554, i == 0 ? "넓은 도로 / 고속 직선 구간" : "연속 코너 / 도심 코스", 17, MUTED);
+		Text_Draw(x + 22, 554, i == 0 ? "추월 직선 · 인필드 S자 · 헤어핀" : "도심 좌우 코너 · 부스트 직선", 17, MUTED);
 	}
 	Center("Enter로 시작  /  서킷 카드를 클릭해 선택", 625, 18, CYAN);
 	Center("↑ 가속  ↓ 제동·후진  ← → 조향  Space 드리프트  Shift 부스트  Q 종료", 678, 17, MUTED);
